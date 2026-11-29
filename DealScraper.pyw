@@ -157,7 +157,7 @@ def ensure_deps():
 ensure_deps()
 import engine as E  # noqa: E402
 
-if getattr(E, "ENGINE_VERSION", 0) < 111:
+if getattr(E, "ENGINE_VERSION", 0) < 112:
     _r = tk.Tk()
     _r.withdraw()
     messagebox.showerror("Deals", "engine.py is out of date.\n\nReplace it with the new engine.py from the "
@@ -170,7 +170,7 @@ try:
 except Exception:  # noqa: BLE001
     HAS_PIL = False
 ui.load_pil()
-from ui_kit import RoundButton, Switch, PillEntry, ScrollFrame, Chart, draw_rrect, draw_pill, px  # noqa: E402
+from ui_kit import RoundButton, Switch, PillEntry, ScrollFrame, Chart, PopupStack, draw_rrect, draw_pill, px  # noqa: E402
 
 CARD_W, IMG_W, IMG_H = 204, 184, 142        # logical sizes; multiplied by the screen scale at run time
 PAGE = 36
@@ -1598,6 +1598,8 @@ class App(tk.Tk):
         self.f_bold, self.f_bold_u = (fam, 10, "bold"), (fam, 10, "bold underline")
         self.f_big, self.f_title = (fam, 12, "bold"), (fam, 13, "bold")
         self.f_small_b = (fam, 9, "bold")
+        self.popups = PopupStack(self, lambda: self.P, family=fam, scale=px, on_open=lambda u: self.open_url(u))
+        self._search_card = None
         self.f_hero = (fam, 26, "bold")
         self.f_logo = (fam, 26, "bold")
         self.f_page = (fam, 18, "bold")
@@ -2942,6 +2944,7 @@ class App(tk.Tk):
         self._scancel = threading.Event()
         self.searching = True
         self.hide_loading()
+        self.search_card("Checking your shops in the background...")
         return self._sgen, self._scancel
 
     def search_link(self, url):
@@ -3011,6 +3014,7 @@ class App(tk.Tk):
 
     def show_results(self, offers, report):
         self.searching = False
+        self.search_card(done=f"{len(offers)} result{'s' if len(offers) != 1 else ''} ready")
         if self._sb_mode == "search":
             self._sb_mode = None
         was_streaming, self._stream = self._stream, False
@@ -4615,20 +4619,29 @@ class App(tk.Tk):
         box.pack(fill="both", expand=True)
 
     def show_digest(self, res):
-        w = tk.Toplevel(self)
-        w.title("Daily deals digest")
-        w.attributes("-topmost", True)
-        w.resizable(False, False)
-        self.reg(w, "window")
-        f = self.frame(w)
-        f.pack(padx=16, pady=14)
-        self.label(f, res["subject"], font=self.f_bold, wraplength=440, justify="left").pack(anchor="w")
-        self.label(f, res["body"][:1400], "muted", font=self.f_small, wraplength=440, justify="left").pack(anchor="w", pady=(8, 0))
-        bar = self.frame(f)
-        bar.pack(anchor="e", pady=(12, 0))
-        self.button(bar, "close", w.destroy).pack(side="left", padx=(0, 6))
-        if res.get("url"):
-            self.button(bar, "open first", lambda: (self.open_url(res["url"]), w.destroy())).pack(side="left")
+        """One small card per deal, stacked in the corner. They fade in without taking focus (so they never jump
+        in front of whatever you are doing), then fade away on their own. Click one to open the deal."""
+        items = res.get("items") or []
+        if not items:
+            self.popups.show(res["subject"], res["body"][:160], res.get("url"))
+            return
+        for i, it in enumerate(items[:6]):
+            self.after(i * 450, lambda it=it: self.popups.show(
+                it["title"][:80], f"{it['price']} at {it['store']}  -  {it['pct']:.0f}% off", it["url"],
+                secs=10, tag=it["cat"] + " deal"))
+
+    def search_card(self, text=None, done=None):
+        """A small 'searching' card, only when Deals itself is out of sight (tray or minimised)."""
+        try:
+            hidden = self.state() in ("withdrawn", "iconic")
+        except tk.TclError:
+            hidden = False
+        c = self._search_card
+        if text is not None and hidden and (c is None or c.dead):
+            self._search_card = self.popups.show("Searching for deals", text, secs=0)
+        elif done is not None and c is not None and not c.dead:
+            c.update("Search finished", done, secs=6)
+            self._search_card = None
 
     def open_digest(self):
         s = E.get_settings(E.db())

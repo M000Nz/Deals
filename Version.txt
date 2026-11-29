@@ -1,5 +1,6 @@
-111
+112
 https://github.com/M000Nz/Deals
+note: v112: Daily digest deals now appear as separate, iOS-style pop-up cards that fade in without taking focus (they never jump in front of another app) and fade away on their own. Click one to open the deal. A small card also shows while a search runs if Deals is in the tray
 note: v111: Only one copy of Deals runs at a time - opening it again brings the running one to the front instead of starting another
 note: v110: Removed the developer-only Freebies preview
 note: v108: Update page: only what's new since the version you have is shown; if you are several versions behind it lists each missed version

@@ -1517,3 +1517,221 @@ class Tray:
         except Exception:  # noqa: BLE001
             pass
         self.ok = False
+
+
+# --------------------------------------------------------------------------- #
+# iOS-style pop-up cards: one per item, stacked in the corner, fade in and out, never take focus
+# --------------------------------------------------------------------------- #
+class PopupStack:
+    W, PAD, GAP, KEY = 360, 14, 10, "#010203"
+
+    def __init__(self, root, palette, family="Segoe UI", scale=lambda v: v, on_open=None):
+        self.root, self.palette, self.family, self.px, self.on_open = root, palette, family, scale, on_open
+        self.cards: list = []
+
+    def show(self, title, text="", url=None, secs=9.0, tag="Deals"):
+        """Add a card. Returns it (card.update(...) / card.close() work later)."""
+        c = _PopupCard(self, title, text, url, secs, tag)
+        self.cards.append(c)
+        self._layout()
+        c.fade_in()
+        return c
+
+    def clear(self):
+        for c in list(self.cards):
+            c.close(now=True)
+
+    def _area(self):
+        try:
+            if sys.platform == "win32":
+                r = ctypes.wintypes.RECT()
+                ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0)     # SPI_GETWORKAREA
+                return r.left, r.top, r.right, r.bottom
+        except Exception:  # noqa: BLE001
+            pass
+        return 0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight() - self.px(40)
+
+    def _layout(self):
+        l, t, r, b = self._area()
+        y = b - self.px(16)
+        for c in reversed(self.cards):
+            y -= c.h
+            c.move(r - c.w - self.px(16), y)
+            y -= self.px(self.GAP)
+        # drop the oldest if they would run off the top
+        while self.cards and y < t and len(self.cards) > 1:
+            self.cards[0].close(now=True)
+            return
+
+    def _gone(self, c):
+        if c in self.cards:
+            self.cards.remove(c)
+            self._layout()
+
+
+class _PopupCard:
+    def __init__(self, stack, title, text, url, secs, tag):
+        self.s, self.url, self.secs = stack, url, secs
+        px, P = stack.px, stack.palette()
+        self.dead, self.hover, self.alpha = False, False, 0.0
+        self.w = px(stack.W)
+        win = self.win = tk.Toplevel(stack.root)
+        win.withdraw()
+        win.overrideredirect(True)
+        self.keyed = False
+        try:
+            win.attributes("-topmost", True)
+            win.attributes("-alpha", 0.0)
+        except tk.TclError:
+            pass
+        fam = stack.family
+        self.f_tag = tkfont.Font(family=fam, size=-px(11))
+        self.f_title = tkfont.Font(family=fam, size=-px(14), weight="bold")
+        self.f_text = tkfont.Font(family=fam, size=-px(13))
+        pad = px(stack.PAD)
+        inner = self.w - pad * 2
+        # measure
+        tw = self.f_title.measure(title)
+        t_lines = 1 if tw <= inner else 2
+        self.title = title
+        body = (text or "").strip()
+        self.cv = tk.Canvas(win, width=self.w, height=10, highlightthickness=0, bd=0, bg=stack.KEY)
+        self.cv.pack()
+        self.draw(P, title, body, tag, t_lines)
+        self._place_ok = False
+        for w in (self.cv,):
+            w.bind("<Enter>", lambda e: setattr(self, "hover", True))
+            w.bind("<Leave>", lambda e: (setattr(self, "hover", False), self._arm()))
+            w.bind("<Button-1>", self._click)
+            w.bind("<Button-3>", lambda e: self.close())
+        self._timer = None
+
+    def draw(self, P, title, body, tag, t_lines=1):
+        s, px = self.s, self.s.px
+        cv, pad, w = self.cv, px(self.s.PAD), self.w
+        cv.delete("all")
+        inner = w - pad * 2 - px(20)
+        card = "#1c1c1e" if P["bg"] == "#000000" else "#ffffff"
+        edge = P.get("border") or P["muted"]
+        # measure body height
+        ids = []
+        y = pad
+        tag_id = cv.create_text(pad + px(2), y, text=tag.upper(), anchor="nw", fill=P["muted"], font=self.f_tag)
+        y += px(18)
+        t_id = cv.create_text(pad, y, text=title, anchor="nw", fill=P["fg"], font=self.f_title, width=inner)
+        y = cv.bbox(t_id)[3] + px(2)
+        if body:
+            b_id = cv.create_text(pad, y, text=body, anchor="nw", fill=P["muted"], font=self.f_text, width=inner)
+            y = cv.bbox(b_id)[3]
+        h = int(y + pad)
+        self.h = h
+        cv.configure(height=h)
+        r = px(18)
+        pts = []
+        for (cx, cy, a0) in ((w - r, r, 270), (w - r, h - r, 0), (r, h - r, 90), (r, r, 180)):
+            for k in range(0, 91, 10):
+                ang = math.radians(a0 + k)
+                pts += [cx + r * math.cos(ang), cy + r * math.sin(ang)]
+        shape = cv.create_polygon(pts, smooth=False, fill=card, outline=edge)
+        cv.tag_lower(shape)
+        # a small accent dot like an app icon
+        cv.create_oval(w - pad - px(8), pad + px(2), w - pad, pad + px(10), fill=P.get("accent", P["fg"]), outline="")
+        self.win.configure(bg=s.KEY)
+        try:
+            self.win.attributes("-transparentcolor", s.KEY)
+            self.keyed = True
+        except tk.TclError:
+            self.win.configure(bg=card)
+            cv.configure(bg=card)
+
+    def _nonactive(self):
+        if sys.platform != "win32":
+            return
+        try:
+            self.win.update_idletasks()
+            hwnd = ctypes.windll.user32.GetParent(self.win.winfo_id()) or self.win.winfo_id()
+            u = ctypes.windll.user32
+            st = u.GetWindowLongW(hwnd, -20)
+            u.SetWindowLongW(hwnd, -20, st | 0x08000000 | 0x80 | 0x08)       # NOACTIVATE | TOOLWINDOW | TOPMOST
+        except Exception:  # noqa: BLE001
+            pass
+
+    def move(self, x, y):
+        self.x, self.y = int(x), int(y)
+        try:
+            self.win.geometry(f"{self.w}x{self.h}+{self.x}+{self.y}")
+        except tk.TclError:
+            pass
+
+    def fade_in(self):
+        self._nonactive()
+        try:
+            self.win.deiconify()
+            self.win.attributes("-topmost", True)
+        except tk.TclError:
+            return
+        self._ramp(0.97, 0.12, then=self._arm)
+
+    def _ramp(self, target, step, then=None):
+        if self.dead and target > 0:
+            return
+        self.alpha += step if target > self.alpha else -step
+        if (step > 0 and self.alpha >= target) or (step < 0 and self.alpha <= target):
+            self.alpha = target
+        try:
+            self.win.attributes("-alpha", max(0.0, min(1.0, self.alpha)))
+        except tk.TclError:
+            return
+        if self.alpha != target:
+            self.win.after(16, lambda: self._ramp(target, step, then))
+        elif then:
+            then()
+
+    def _arm(self):
+        if self._timer:
+            try:
+                self.win.after_cancel(self._timer)
+            except tk.TclError:
+                pass
+        if self.secs and not self.dead:
+            self._timer = self.win.after(int(self.secs * 1000), self._tick)
+
+    def _tick(self):
+        if self.hover:
+            return self._arm()
+        self.close()
+
+    def _click(self, _e=None):
+        if self.url and self.s.on_open:
+            try:
+                self.s.on_open(self.url)
+            except Exception:  # noqa: BLE001
+                pass
+        self.close()
+
+    def update(self, title=None, text=None, secs=None):
+        """Change what an open card says (e.g. 'Searching...' -> 'Found 24 results')."""
+        if self.dead:
+            return
+        self.draw(self.s.palette(), title if title is not None else self.title, (text or "").strip(), "Deals")
+        if title is not None:
+            self.title = title
+        if secs is not None:
+            self.secs = secs
+        self.s._layout()
+        self._arm()
+
+    def close(self, now=False):
+        if self.dead:
+            return
+        self.dead = True
+
+        def done():
+            try:
+                self.win.destroy()
+            except tk.TclError:
+                pass
+            self.s._gone(self)
+        if now:
+            return done()
+        self._ramp(0.0, 0.08, then=done) if self.alpha > 0 else done()

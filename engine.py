@@ -38,7 +38,7 @@ from urllib.parse import parse_qs, quote, quote_plus, unquote, urlencode, urljoi
 import requests
 from bs4 import BeautifulSoup
 
-ENGINE_VERSION = 111
+ENGINE_VERSION = 112
 GITHUB_REPO = "M000Nz/Deals"
 GITHUB_API = "https://api.github.com"
 FROZEN = bool(getattr(sys, "frozen", False))                  # True when running as the packaged Deals.exe
@@ -4039,7 +4039,7 @@ def run_digest(stores: list[dict], cfg: dict | None = None, log=print, cancel=No
             return None
         set_setting(con, "digest_sent", time.strftime("%Y-%m-%d"))          # one attempt a day, whatever the outcome
     sym = s.get("currency", "$")
-    t0, sections, first_url, total = time.time(), [], None, 0
+    t0, sections, first_url, total, items = time.time(), [], None, 0, []
     for i, cat in enumerate(cats):
         if cancel is not None and cancel.is_set():
             break
@@ -4055,6 +4055,8 @@ def run_digest(stores: list[dict], cfg: dict | None = None, log=print, cancel=No
         if rows:
             first_url = first_url or rows[0]["url"]
             total += len(rows)
+            items += [{"cat": cat, "title": r["title"], "price": money(sym, r["price"]), "store": r["store"],
+                       "pct": r["pct"] or 0, "url": r["url"]} for r in rows]
             sections.append(cat + "\n" + "\n".join(
                 f"- {r['title'][:70]}: {money(sym, r['price'])} at {r['store']} ({r['pct']:.0f}% off)\n  {r['url']}" for r in rows))
     if not sections:
@@ -4062,7 +4064,7 @@ def run_digest(stores: list[dict], cfg: dict | None = None, log=print, cancel=No
     subject = f"Deals digest: {total} deal{'s' if total != 1 else ''} in " + ", ".join(c for c in cats if any(x.startswith(c + "\n") for x in sections))
     body = "\n\n".join(sections)
     notify(s, subject[:120], body, first_url, log)
-    return {"subject": subject[:120], "body": body, "url": first_url, "n": total}
+    return {"subject": subject[:120], "body": body, "url": first_url, "n": total, "items": items}
 
 
 # --------------------------------------------------------------------------- #
