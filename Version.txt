@@ -1,5 +1,6 @@
-112
+113
 https://github.com/M000Nz/Deals
+note: v113: Browser mode: Sources no longer says 'turn on browser mode' when it is already on - it says the page opened but no products could be read. Pages now wait for real product prices (not just a banner price) before being read, which should fix shops like Chemist Warehouse
 note: v112: Daily digest deals now appear as separate, iOS-style pop-up cards that fade in without taking focus (they never jump in front of another app) and fade away on their own. Click one to open the deal. A small card also shows while a search runs if Deals is in the tray
 note: v111: Only one copy of Deals runs at a time - opening it again brings the running one to the front instead of starting another
 note: v110: Removed the developer-only Freebies preview

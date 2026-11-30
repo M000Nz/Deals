@@ -38,7 +38,7 @@ from urllib.parse import parse_qs, quote, quote_plus, unquote, urlencode, urljoi
 import requests
 from bs4 import BeautifulSoup
 
-ENGINE_VERSION = 112
+ENGINE_VERSION = 113
 GITHUB_REPO = "M000Nz/Deals"
 GITHUB_API = "https://api.github.com"
 FROZEN = bool(getattr(sys, "frozen", False))                  # True when running as the packaged Deals.exe
@@ -1110,12 +1110,12 @@ class BrowserEngine:
                 if warm:
                     await page.wait_for_timeout(1500)
                 try:
-                    await page.wait_for_function(r"document.body && /\$\s?\d/.test(document.body.innerText)",
-                                                 timeout=6000)
+                    await page.wait_for_function(r"document.body && (document.body.innerText.match(/\$\s?\d/g) || []).length >= 3",
+                                                 timeout=9000)
                 except Exception:  # noqa: BLE001
                     pass
                 try:
-                    await page.wait_for_load_state("networkidle", timeout=1500)
+                    await page.wait_for_load_state("networkidle", timeout=2500)
                 except Exception:  # noqa: BLE001
                     pass
                 await page.evaluate("window.scrollTo(0, document.body.scrollHeight / 2)")
@@ -2039,6 +2039,8 @@ def scrape_store(store: dict, query: str, cfg: dict | None = None, full: str | N
     _step("Checking what came back")
     if not offers:
         kind = _classify_empty(page)
+        if kind == "needsjs" and rendered:
+            kind = "norender"                     # the browser DID load it, but no products could be read from it
         if kind:
             raise FetchError(kind, kind)
     if rendered and offers:
@@ -2258,13 +2260,14 @@ def _scan_one(store: dict, keywords: str, cfg: dict | None = None):
         if len(_SCAN_CACHE) > 400:
             _SCAN_CACHE.clear()
         _SCAN_CACHE[key] = (now, [replace(o) for o in offers], err, bool(store.get("_browser_used")))
-        if err in ("blocked", "notfound", "error", "botcheck", "needsjs", "nobrowser"):
+        if err in ("blocked", "notfound", "error", "botcheck", "needsjs", "nobrowser", "norender"):
             _SITE_FAIL[host] = (time.time(), err)
     return store, offers, err
 
 
 STATUS_LABELS = {"blocked": "Blocked by site (bot protection)", "notfound": "Search URL not found",
                  "botcheck": "Bot-check page shown", "needsjs": "Needs JavaScript - turn on browser mode",
+                 "norender": "Opened in the browser but no products could be read (page slow or layout not recognised)",
                  "nobrowser": "Browser engine unavailable"}
 
 
@@ -2652,7 +2655,7 @@ ALWAYS_TRY = {"jb hi-fi", "harvey norman", "bing lee", "the good guys", "officew
               "big w", "target au", "bunnings", "woolworths", "coles", "chemist warehouse", "kmart", "costco au",
               "amazon au", "catch", "betta home living", "appliances online", "rebel sport", "mwave", "scorptec", "umart"}
 DEAD_AFTER = 3          # a store that fails this many times in a row is paused for a day (then 2, 4, 7 days)
-FAIL_KINDS = {"blocked", "notfound", "needsjs", "botcheck", "nobrowser", "error"}
+FAIL_KINDS = {"blocked", "notfound", "needsjs", "botcheck", "nobrowser", "error", "norender"}
 
 
 def record_health(con, store_id, ok: bool, kind: str | None = None):

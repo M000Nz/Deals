@@ -157,7 +157,7 @@ def ensure_deps():
 ensure_deps()
 import engine as E  # noqa: E402
 
-if getattr(E, "ENGINE_VERSION", 0) < 112:
+if getattr(E, "ENGINE_VERSION", 0) < 113:
     _r = tk.Tk()
     _r.withdraw()
     messagebox.showerror("Deals", "engine.py is out of date.\n\nReplace it with the new engine.py from the "
@@ -5247,7 +5247,7 @@ class App(tk.Tk):
         ok = [r for r in res if r["status"] == "ok"]
         bad = [r for r in res if r["status"] != "ok"]
         names = {"none": "page loads but no products found (layout may have changed)", "few": "only a few products",
-                 "blocked": "blocked us", "botcheck": "bot check", "needsjs": "needs browser mode", "error": "error",
+                 "blocked": "blocked us", "botcheck": "bot check", "needsjs": "needs browser mode", "norender": "browser opened it, no products read", "error": "error",
                  "timeout": "too slow"}
         lines = [f"- {r['name']}: {names.get(r['status'], r['status'])}" for r in bad[:30]]
         snaps = sum(1 for r in bad if r.get("snap"))
