@@ -157,7 +157,7 @@ def ensure_deps():
 ensure_deps()
 import engine as E  # noqa: E402
 
-if getattr(E, "ENGINE_VERSION", 0) < 113:
+if getattr(E, "ENGINE_VERSION", 0) < 114:
     _r = tk.Tk()
     _r.withdraw()
     messagebox.showerror("Deals", "engine.py is out of date.\n\nReplace it with the new engine.py from the "
@@ -4756,11 +4756,20 @@ class App(tk.Tk):
                                "A sample search at every shop. Shops that return nothing are marked in Sources.")
         self._test_prog = prog
 
+        dev, details = self.dev_mode(), []
+
+        def one(s):
+            if not dev:
+                return (s, *E.test_store(s, cfg=cfg))
+            status, ok, info = E.probe_store(s, cfg)          # developer mode: also keep what each page looked like
+            details.append((s, status, ok, info))
+            return s, status, ok
+
         def work():
             results, bad = [], 0
             try:
                 with ThreadPoolExecutor(max_workers=6) as ex:
-                    futs = {ex.submit(lambda s=s: (s, *E.test_store(s, cfg=cfg))): s for s in stores}
+                    futs = {ex.submit(lambda s=s: one(s)): s for s in stores}
                     for fut in as_completed(futs):
                         try:
                             r = fut.result()
@@ -4783,6 +4792,8 @@ class App(tk.Tk):
             def finish():
                 self._testing_all = False
                 prog.close()
+                if dev and details:
+                    self.save_shop_report(details, cfg)
                 self.tests_done(results, done)
             self.q.put(finish)
 
@@ -4857,6 +4868,36 @@ class App(tk.Tk):
             self.q.put(finish)
 
         threading.Thread(target=work, daemon=True).start()
+
+    def save_shop_report(self, details, cfg):
+        """Developer mode: write one text file listing every shop that is not returning products and why."""
+        try:
+            text = E.shop_report(details, cfg)
+            path = E.DATA_DIR / f"shop_report-{time.strftime('%Y%m%d-%H%M%S')}.txt"
+            path.write_text(text, encoding="utf-8")
+            for old in sorted(E.DATA_DIR.glob("shop_report-*.txt"))[:-5]:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+            try:
+                self.clipboard_clear()
+                self.clipboard_append(text)
+            except tk.TclError:
+                pass
+            self.shop_report_path = str(path)
+            self.toast("Shop report saved and copied to your clipboard", undo=lambda: self.open_path(str(path)), label="Show file")
+        except Exception:  # noqa: BLE001
+            log_error(traceback.format_exc())
+
+    def open_path(self, path):
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+            else:
+                webbrowser.open("file://" + os.path.dirname(path))
+        except Exception:  # noqa: BLE001
+            pass
 
     def tests_done(self, results, done):
         bad = [s for s, _, ok in results if not ok]

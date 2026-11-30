@@ -38,7 +38,7 @@ from urllib.parse import parse_qs, quote, quote_plus, unquote, urlencode, urljoi
 import requests
 from bs4 import BeautifulSoup
 
-ENGINE_VERSION = 113
+ENGINE_VERSION = 114
 GITHUB_REPO = "M000Nz/Deals"
 GITHUB_API = "https://api.github.com"
 FROZEN = bool(getattr(sys, "frozen", False))                  # True when running as the packaged Deals.exe
@@ -2021,6 +2021,8 @@ def scrape_store(store: dict, query: str, cfg: dict | None = None, full: str | N
             page, rendered = BROWSER.render(url), True            # blocked for scripts: try as a real browser
     _step("Reading prices from the page")
     offers = _parse_store_page(page, url, store)
+    if getattr(_AUDIT, "on", False):
+        _AUDIT.page = page
     if not offers and not rendered:
         kind = _classify_empty(page) or ("needsjs" if _looks_js(page) else None)
         if kind:
@@ -2029,6 +2031,8 @@ def scrape_store(store: dict, query: str, cfg: dict | None = None, full: str | N
             _step("No prices in the page - rebuilding it in the hidden browser")
             page, rendered = BROWSER.render(url), True
             offers = _parse_store_page(page, url, store)
+            if getattr(_AUDIT, "on", False):
+                _AUDIT.page = page
     if not offers and rendered and use_b and _classify_empty(page) == "botcheck":
         try:                                                      # one more go, behaving like a visitor who browsed in
             _step("A bot check appeared - retrying like a normal visitor")
@@ -3187,6 +3191,54 @@ def _step(text: str) -> None:
             pass
 
 
+def probe_store(store: dict, cfg: dict | None = None) -> tuple[str, bool, dict]:
+    """test_store plus what the page looked like, for the developer shop report."""
+    _AUDIT.on, _AUDIT.page = True, ""
+    t0 = time.time()
+    try:
+        status, ok = test_store(store, cfg=cfg)
+        page = getattr(_AUDIT, "page", "") or ""
+    finally:
+        _AUDIT.on = False
+    low = page.lower()
+    m = re.search(r"(?is)<title[^>]*>(.*?)</title>", page)
+    text = re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", page, flags=re.S | re.I)
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text)).strip()
+    info = {"name": store["name"], "url": store.get("alt_url") or store["search_url"], "query": sample_query(store),
+            "ms": int((time.time() - t0) * 1000), "bytes": len(page), "browser": bool(store.get("_browser_used")),
+            "title": re.sub(r"\s+", " ", m.group(1)).strip()[:90] if m else "",
+            "text": text[:200], "prices": len(PRICE_RE.findall(text)),
+            "bot": [w for w in BOT_MARKERS if w in low][:3], "js": [w for w in JS_MARKERS if w in low][:3]}
+    return status, ok, info
+
+
+def shop_report(rows: list[tuple[dict, str, bool, dict]], cfg: dict | None = None) -> str:
+    """One text file that says, for every shop, whether it returned products and - if not - what its page looked like."""
+    cfg = cfg or {}
+    rows = sorted(rows, key=lambda r: (r[2], r[1], r[0]["name"].lower()))
+    good = [r for r in rows if r[2]]
+    bad = [r for r in rows if not r[2]]
+    lines = [f"SHOP REPORT   {time.strftime('%Y-%m-%d %H:%M:%S')}   Deals engine v{ENGINE_VERSION}",
+             f"Browser mode: {browser_status(cfg)}   |   {len(rows)} shops tested, {len(good)} returned products, {len(bad)} did not", ""]
+    groups: dict[str, int] = {}
+    for _, status, _, _ in bad:
+        groups[status] = groups.get(status, 0) + 1
+    lines.append("WHY THEY FAILED")
+    lines += [f"- {n} x {k}" for k, n in sorted(groups.items(), key=lambda kv: -kv[1])] or ["- (none)"]
+    lines += ["", "NOT RETURNING PRODUCTS (what the shop's page looked like)"]
+    for st, status, _, i in bad:
+        lines.append(f"- {st['name']}: {status}")
+        lines.append(f"    search: {i['query']}   url: {i['url']}")
+        lines.append(f"    {i['ms'] / 1000:.1f}s, page {i['bytes']} bytes, browser used: {i['browser']}, prices on page: {i['prices']}"
+                     + (f", bot words: {i['bot']}" if i['bot'] else "") + (f", JS markers: {i['js']}" if i['js'] else ""))
+        if i["title"] or i["text"]:
+            lines.append(f"    page title: {i['title']}")
+            lines.append(f"    page text: {i['text'][:160]}")
+    lines += ["", "RETURNING PRODUCTS"]
+    lines += [f"- {st['name']}: {status}  [{i['ms'] / 1000:.1f}s]" for st, status, _, i in good]
+    return "\n".join(lines)
+
+
 def test_store(store: dict, query: str | None = None, cfg: dict | None = None, step=None) -> tuple[str, bool]:
     query = query or sample_query(store)
     _STEP.cb = step
@@ -3609,6 +3661,8 @@ def build_diagnostics(data_dir: str | os.PathLike | None = None) -> tuple[str, s
         except Exception:  # noqa: BLE001
             pass
         z.writestr("last_search.txt", LAST_SEARCH["text"] or "(no search yet this session)")
+        for sr in sorted(data_dir.glob("shop_report-*.txt"))[-1:]:
+            z.writestr("shop_report.txt", sr.read_text(encoding="utf-8", errors="replace"))
         for name in ("deals_error.log", "price_check.log", "image_check.log", "resources.log"):
             z.writestr(name, tail(name))
         try:                                                   # a few raw OzBargain items, to check which fields the feed offers
